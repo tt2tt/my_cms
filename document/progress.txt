@@ -14,7 +14,7 @@
 
 【細分化タスク】
 
-[ ] 1-1-1. .gitignore 作成
+[x] 1-1-1. .gitignore 作成
       - Python / Node.js / Docker / OS / IDE の除外パターン追加
       - .env ファイルの除外設定
 
