@@ -1,0 +1,544 @@
+================================================================================
+  CMS (コンテンツ管理システム) 開発ロードマップ
+  作成日: 2026-03-20
+  参照設計書: CMS要件定義書 v1.0 / CMS基本設計書 v1.0 / CMS詳細設計書 v1.0
+================================================================================
+
+【技術スタック】
+  バックエンド : Django 4.2 LTS + Django REST Framework 3.14+
+  フロントエンド: Next.js 14+ (TypeScript) + Tailwind CSS
+  データベース  : MySQL 8.0+ (AWS RDS db.t3.micro)
+  キャッシュ   : Redis 7.0+
+  Webサーバー  : Nginx (リバースプロキシ)
+  コンテナ     : Docker / Docker Compose
+  CI/CD       : GitHub Actions
+  ストレージ   : AWS S3
+  デプロイ先   : AWS EC2 (t3.micro) + Vercel (Hobby)
+
+================================================================================
+  Phase 1: 環境構築・プロジェクト基盤
+================================================================================
+
+[ ] 1-1. Gitリポジトリ・ブランチ戦略セットアップ
+      - main / develop / feature/* / hotfix/* ブランチポリシー定義
+      - .gitignore, .env_example 作成
+
+[ ] 1-2. Docker / Docker Compose 構成
+      - django (Django + Gunicorn) コンテナ定義
+      - nginx コンテナ定義
+      - mysql コンテナ定義 (ローカル開発用)
+      - redis コンテナ定義
+      - docker-compose.yml (開発用) / docker-compose.prod.yml (本番用) 作成
+
+[ ] 1-3. Django プロジェクト初期セットアップ
+      - django-admin startproject cms_backend
+      - settings.py を base / local / production に分割
+      - 環境変数管理 (python-decouple または django-environ)
+      - requirements.txt / requirements-dev.txt 作成
+
+[ ] 1-4. Next.js プロジェクト初期セットアップ
+      - npx create-next-app@latest cms_frontend --typescript
+      - Tailwind CSS 設定
+      - ESLint / Prettier 設定
+      - package.json scripts 整備
+
+[ ] 1-5. GitHub Actions CI/CD パイプライン構築
+      - develop ブランチ: テスト → 型チェック → EC2自動デプロイ
+      - main ブランチ: テスト → 型チェック → EC2デプロイ → Vercelデプロイ → リリース
+      - Secrets 設定 (AWS_ACCESS_KEY, RDS接続情報, VERCEL_TOKEN 等)
+
+[ ] 1-6. AWS インフラ構築
+      - VPC / Subnet (Public: 10.0.1.0/24, Private: 10.0.2.0/24) 作成
+      - EC2 (t3.micro, Ubuntu 22.04 LTS) 起動・初期設定
+      - RDS MySQL (db.t3.micro, シングルAZ) 作成
+      - S3 バケット作成・バケットポリシー設定
+      - セキュリティグループ設定 (sg-web: 443/80/22, sg-db: 3306)
+      - Route 53 ドメイン設定 (admin.example.com / api.example.com)
+      - ACM SSL証明書発行
+      - CloudWatch ログ・監視設定
+
+================================================================================
+  Phase 2: バックエンド開発 (Django)
+================================================================================
+
+--- 2-1. データベース・モデル設計実装 ---
+
+[ ] 2-1-1. users モデル実装
+      - AbstractUser 継承、role フィールド (admin/editor/viewer)
+      - is_active, last_login, created_at, updated_at
+
+[ ] 2-1-2. categories モデル実装
+      - 階層構造 (parent_id FK 自己参照, 最大3階層)
+      - name, slug (UNIQUE), sort_order
+
+[ ] 2-1-3. tags モデル実装
+      - name (UNIQUE), slug (UNIQUE)
+
+[ ] 2-1-4. articles モデル実装
+      - title, content (LONGTEXT), slug (UNIQUE)
+      - status ENUM (draft/review/approved/published/archived)
+      - author_id FK, category_id FK
+      - published_at, scheduled_at, expires_at
+      - version, is_deleted (論理削除フラグ)
+      - meta_description
+
+[ ] 2-1-5. article_revisions モデル実装
+      - article_id FK, title, content, version, edited_by FK
+      - change_summary
+
+[ ] 2-1-6. media モデル実装
+      - filename (UUID), original_name, file_path (S3パス)
+      - mime_type, file_size, width, height, thumbnail_path
+      - uploaded_by FK
+
+[ ] 2-1-7. article_tags 中間テーブル実装
+      - article_id FK, tag_id FK (ManyToMany)
+
+[ ] 2-1-8. comments モデル実装 (オプション)
+      - article_id FK, user_id FK, content, status ENUM (pending/approved/rejected)
+
+[ ] 2-1-9. approval_workflows モデル実装
+      - article_id FK, requested_by FK, approved_by FK
+      - action ENUM (submit/approve/reject/revert), comment
+
+[ ] 2-1-10. notifications モデル実装
+      - user_id FK, type, message, is_read, related_article_id FK
+
+[ ] 2-1-11. site_settings モデル実装
+      - key (UNIQUE), value, description
+
+[ ] 2-1-12. access_logs モデル実装
+      - user_id FK, ip_address, user_agent, action, resource
+
+[ ] 2-1-13. マイグレーション実行・インデックス設計
+      - status, author_id, category_id, scheduled_at, expires_at にインデックス追加
+
+--- 2-2. 認証機能実装 (FR-001〜005) ---
+
+[ ] 2-2-1. JWT認証セットアップ
+      - djangorestframework-simplejwt 導入
+      - access_token: 15分, refresh_token: 7日 設定
+
+[ ] 2-2-2. POST /api/v1/auth/login 実装 (API-001)
+      - username/password 検証 (bcrypt)
+      - JWT トークン発行
+      - Redis セッション保存
+      - アクセスログ記録
+
+[ ] 2-2-3. POST /api/v1/auth/logout 実装 (API-002)
+      - セッション/トークン破棄
+
+[ ] 2-2-4. POST /api/v1/auth/refresh 実装
+      - refresh_token によるアクセストークン更新
+
+[ ] 2-2-5. POST /api/v1/auth/password-reset 実装 (FR-005)
+      - メールアドレス検証・リセットメール送信
+      - レート制限: 3回/時
+
+[ ] 2-2-6. パスワード再設定エンドポイント実装
+      - トークン検証・新パスワード保存
+
+[ ] 2-2-7. 権限ミドルウェア / パーミッションクラス実装 (FR-003)
+      - IsAdmin, IsEditor, IsViewer パーミッションクラス
+      - 権限マトリクスに従ったアクセス制御
+
+--- 2-3. ユーザー管理API実装 (FR-004) ---
+
+[ ] 2-3-1. GET /api/v1/users 実装 (管理者のみ)
+[ ] 2-3-2. POST /api/v1/users 実装 (ユーザー登録)
+[ ] 2-3-3. PUT /api/v1/users/{id} 実装 (ユーザー編集)
+[ ] 2-3-4. DELETE /api/v1/users/{id} 実装 (ユーザー削除)
+[ ] 2-3-5. GET/PUT /api/v1/users/me 実装 (プロフィール閲覧・編集)
+
+--- 2-4. 記事管理API実装 (FR-010〜014, FR-040〜042) ---
+
+[ ] 2-4-1. GET /api/v1/articles 実装 (FR-050〜052)
+      - キーワード検索、カテゴリー/タグ/日付/ステータスフィルタリング
+      - ページネーション (?page=1&per_page=20)
+      - ソート (?sort=created_at&order=desc)
+
+[ ] 2-4-2. POST /api/v1/articles 実装 (FR-010)
+      - 入力バリデーション (title: 必須1-255文字, content: 必須)
+      - slug 自動生成 (タイトルから)
+      - 初期 status: draft
+      - リビジョン v1 自動作成
+
+[ ] 2-4-3. GET /api/v1/articles/{id} 実装 (記事詳細取得)
+
+[ ] 2-4-4. PUT /api/v1/articles/{id} 実装 (FR-011)
+      - 権限チェック (Admin/Editor、本人のみ)
+      - リビジョン自動追加
+
+[ ] 2-4-5. DELETE /api/v1/articles/{id} 実装 (FR-012)
+      - 論理削除 (is_deleted=True)
+      - 物理削除は管理者のみ
+
+[ ] 2-4-6. GET /api/v1/articles/{id}/preview 実装 (FR-013)
+      - HTMLレンダリング結果返却
+
+[ ] 2-4-7. GET /api/v1/articles/{id}/revisions 実装 (FR-014)
+      - リビジョン一覧・差分表示
+
+[ ] 2-4-8. POST /api/v1/articles/{id}/publish 実装 (FR-040〜042)
+      - 公開/非公開切替
+      - scheduled_at 設定 (未来日時のみ)
+      - expires_at 設定
+
+--- 2-5. 承認ワークフローAPI実装 (FR-080〜082) ---
+
+[ ] 2-5-1. POST /api/v1/articles/{id}/submit-review 実装
+      - status: draft → review
+      - approval_workflow レコード作成
+      - 管理者への通知送信
+
+[ ] 2-5-2. POST /api/v1/articles/{id}/approve 実装
+      - status: review → approved
+      - 申請者への承認完了通知
+
+[ ] 2-5-3. POST /api/v1/articles/{id}/reject 実装
+      - status: review → draft
+      - コメント付き差し戻し通知
+
+[ ] 2-5-4. GET /api/v1/articles?status=review 実装 (承認待ち一覧)
+
+--- 2-6. メディア管理API実装 (FR-020〜023) ---
+
+[ ] 2-6-1. POST /api/v1/media/upload 実装 (FR-020, FR-021)
+      - MIMEタイプ検証 (JPEG/PNG/GIF/WebP, PDF/DOC等)
+      - サイズ検証 (画像: 10MB, ドキュメント: 50MB)
+      - UUID リネーム
+      - S3 アップロード (boto3/django-storages)
+      - サムネイル自動生成 (Pillow)
+
+[ ] 2-6-2. GET /api/v1/media 実装 (FR-022)
+      - メディアライブラリ一覧・検索
+
+[ ] 2-6-3. DELETE /api/v1/media/{id} 実装
+      - S3 ファイル削除 + DBレコード削除
+
+[ ] 2-6-4. POST /api/v1/media/{id}/crop 実装 (FR-023)
+      - 画像トリミング・リサイズ
+
+--- 2-7. カテゴリー・タグAPI実装 (FR-030〜032) ---
+
+[ ] 2-7-1. CRUD /api/v1/categories 実装 (FR-030)
+      - 階層構造 (最大3階層) バリデーション
+
+[ ] 2-7-2. CRUD /api/v1/tags 実装 (FR-031)
+
+[ ] 2-7-3. 記事へのカテゴリー・タグ紐付け実装 (FR-032)
+
+--- 2-8. コメント管理API実装 (FR-060〜062, オプション) ---
+
+[ ] 2-8-1. POST /api/v1/articles/{id}/comments 実装
+[ ] 2-8-2. GET/PUT/DELETE /api/v1/comments 実装 (承認・削除)
+
+--- 2-9. 公開画面向けAPIの実装 ---
+
+[ ] 2-9-1. GET /api/v1/public/articles 実装
+      - 認証不要、published 記事のみ返却
+[ ] 2-9-2. GET /api/v1/public/articles/{slug} 実装
+[ ] 2-9-3. GET /api/v1/public/categories 実装
+[ ] 2-9-4. GET /api/v1/public/search 実装 (全文検索)
+
+--- 2-10. バッチ処理実装 ---
+
+[ ] 2-10-1. Celery + Celery Beat セットアップ (Redis ブローカー)
+[ ] 2-10-2. 予約公開バッチ実装
+      - 毎分実行, scheduled_at が過去の記事を自動公開 (status → published)
+      - リトライ: 最大3回
+[ ] 2-10-3. 公開期限バッチ実装
+      - 毎分実行, expires_at が過去の記事を自動非公開 (status → archived)
+      - リトライ: 最大3回
+
+--- 2-11. 通知・ログ実装 ---
+
+[ ] 2-11-1. メール通知実装 (FR-082)
+      - 承認申請 → 管理者メール送信
+      - 承認完了 → 編集者メール送信
+      - 差し戻し → 編集者メール送信 (コメント付き)
+
+[ ] 2-11-2. 画面内通知実装
+      - notifications テーブルへの通知レコード作成
+      - GET /api/v1/notifications, PUT /api/v1/notifications/{id}/read
+
+[ ] 2-11-3. アクセスログ実装 (NFR-006)
+      - 全APIリクエストのログ記録 (user_id, IP, UA, action, resource)
+      - 90日保存ポリシー
+
+[ ] 2-11-4. アプリケーションログ設定 (NFR-008, NFR-009)
+      - Django logging 設定 (本番: WARNING以上, 開発: DEBUG以上)
+      - CloudWatch Logs 連携
+
+--- 2-12. セキュリティ対策実装 ---
+
+[ ] 2-12-1. HTTPS強制・HSTSヘッダー設定 (NFR-001)
+[ ] 2-12-2. bcrypt パスワードハッシュ (cost=12) 設定 (NFR-002)
+[ ] 2-12-3. CSRF対策 (Django標準ミドルウェア) (NFR-003)
+[ ] 2-12-4. XSS対策・入力サニタイズ (NFR-004)
+[ ] 2-12-5. DRF throttling 設定 (NFR-008)
+      - ログイン: 5回/分, パスワードリセット: 3回/時, API全体: 100回/分
+[ ] 2-12-6. セッション管理 (30分タイムアウト, JWT 有効期限設定) (NFR-007)
+[ ] 2-12-7. CORS ホワイトリスト設定
+
+--- 2-13. サイト設定API実装 ---
+
+[ ] 2-13-1. GET/PUT /api/v1/settings 実装 (サイト名, ロゴ等)
+[ ] 2-13-2. i18n 設定 (日本語/英語対応) (NFR-030〜032)
+
+================================================================================
+  Phase 3: フロントエンド開発 (Next.js)
+================================================================================
+
+--- 3-1. 共通基盤 ---
+
+[ ] 3-1-1. API クライアント実装
+      - axios または fetch ラッパー (JWT トークン付与・リフレッシュ処理)
+      - 共通エラーハンドリング
+
+[ ] 3-1-2. 認証コンテキスト実装
+      - JWT トークン管理 (localStorage / httpOnly Cookie)
+      - 未認証リダイレクト処理
+
+[ ] 3-1-3. 共通UIコンポーネント実装
+      - レイアウト (サイドバー + ヘッダー + メインエリア)
+      - トースト通知コンポーネント
+      - モーダルコンポーネント
+      - ページネーションコンポーネント
+      - ローディングスピナー
+
+[ ] 3-1-4. カラースキーム・フォント設定
+      - Primary: #1F4E79, Secondary: #2E75B6, Accent: #4CAF50
+      - Noto Sans JP (日本語) / Inter (英数字)
+
+--- 3-2. 認証画面 ---
+
+[ ] 3-2-1. ログイン画面実装 (SCR-001)
+      - ID/パスワード入力フォーム
+      - バリデーション・エラー表示
+      - POST /api/v1/auth/login 連携
+
+[ ] 3-2-2. パスワードリセット申請画面実装 (SCR-002)
+      - メールアドレス入力
+      - POST /api/v1/auth/password-reset 連携
+
+[ ] 3-2-3. パスワード再設定画面実装 (SCR-003)
+      - 新パスワード入力・確認
+      - URLトークン検証
+
+--- 3-3. 管理画面 ---
+
+[ ] 3-3-1. ダッシュボード実装 (SCR-010)
+      - 記事数・ステータス別集計
+      - 最近の記事・承認待ち件数表示
+
+[ ] 3-3-2. 記事一覧画面実装 (SCR-020)
+      - 記事リスト表示 (タイトル, ステータス, 作成日, 著者)
+      - キーワード検索フォーム
+      - カテゴリー/タグ/日付/ステータス フィルター
+      - ソート機能 (日付順, タイトル順)
+      - ページネーション
+      - GET /api/v1/articles 連携
+
+[ ] 3-3-3. 記事作成画面実装 (SCR-021)
+      - WYSIWYGリッチテキストエディタ (TipTap) 組み込み
+      - タイトル・slug・カテゴリー・タグ入力
+      - meta_description 入力
+      - 自動保存機能 (30秒毎)
+      - POST /api/v1/articles 連携
+
+[ ] 3-3-4. 記事編集画面実装 (SCR-022)
+      - 既存記事の内容読み込み・編集
+      - 承認申請ボタン
+      - PUT /api/v1/articles/{id} 連携
+
+[ ] 3-3-5. 記事プレビュー画面実装 (SCR-023)
+      - GET /api/v1/articles/{id}/preview 連携
+      - 公開時レイアウト再現表示
+
+[ ] 3-3-6. メディアライブラリ画面実装 (SCR-030)
+      - ドラッグ&ドロップ アップロード
+      - 画像・ファイル一覧表示 (グリッド表示)
+      - 検索・フィルタリング
+      - POST /api/v1/media/upload 連携
+
+[ ] 3-3-7. 画像編集画面実装 (SCR-031)
+      - トリミング・リサイズ UI (react-image-crop 等)
+      - POST /api/v1/media/{id}/crop 連携
+
+[ ] 3-3-8. カテゴリー管理画面実装 (SCR-040)
+      - 階層ツリー表示
+      - 追加・編集・削除
+      - CRUD /api/v1/categories 連携
+
+[ ] 3-3-9. タグ管理画面実装 (SCR-041)
+      - タグ一覧・追加・編集・削除
+      - CRUD /api/v1/tags 連携
+
+[ ] 3-3-10. コメント管理画面実装 (SCR-050, オプション)
+      - コメント一覧・承認・削除
+
+[ ] 3-3-11. ユーザー一覧画面実装 (SCR-060)
+      - ユーザーリスト・権限表示
+      - GET /api/v1/users 連携
+
+[ ] 3-3-12. ユーザー登録・編集画面実装 (SCR-061)
+      - ユーザー名・メール・パスワード・権限入力
+      - POST/PUT /api/v1/users 連携
+
+[ ] 3-3-13. プロフィール画面実装 (SCR-062)
+      - 自身の情報閲覧・編集
+      - GET/PUT /api/v1/users/me 連携
+
+[ ] 3-3-14. 承認一覧画面実装 (SCR-070)
+      - 承認待ち記事リスト
+      - GET /api/v1/articles?status=review 連携
+
+[ ] 3-3-15. 承認・差し戻し画面実装 (SCR-071)
+      - 記事内容確認
+      - 承認/差し戻しボタン・コメント入力
+      - POST /api/v1/articles/{id}/approve, /reject 連携
+
+[ ] 3-3-16. サイト設定画面実装 (SCR-080)
+      - サイト名・ロゴ等の設定
+      - GET/PUT /api/v1/settings 連携
+
+[ ] 3-3-17. 言語設定画面実装 (SCR-081)
+      - 日本語/英語 切替 (i18n)
+
+[ ] 3-3-18. ベルアイコン・通知機能実装
+      - 承認依頼・完了・差し戻し通知の画面内表示
+      - GET /api/v1/notifications 連携
+
+--- 3-4. 公開画面 (Next.js SSR/SSG) ---
+
+[ ] 3-4-1. トップページ実装 (SCR-090)
+      - 最新記事・特集コンテンツ表示
+      - SSG (getStaticProps) または ISR
+      - OGP メタタグ設定
+
+[ ] 3-4-2. 記事詳細ページ実装 (SCR-091)
+      - 記事本文・関連記事表示
+      - SSR (getServerSideProps)
+      - OGP 対応 (タイトル, 説明, サムネイル)
+      - パンくずリスト
+
+[ ] 3-4-3. カテゴリー別一覧ページ実装 (SCR-092)
+      - カテゴリーごとの記事一覧
+      - ページネーション
+
+[ ] 3-4-4. 検索結果ページ実装 (SCR-093)
+      - キーワード検索結果表示
+      - GET /api/v1/public/search 連携
+
+[ ] 3-4-5. レスポンシブ対応 (全公開画面)
+      - スマートフォン (320-767px): 1カラム
+      - タブレット (768-1023px): 2カラム
+      - PC (1024px+): 3カラム
+
+================================================================================
+  Phase 4: テスト
+================================================================================
+
+--- 4-1. バックエンドテスト ---
+
+[ ] 4-1-1. ユニットテスト実装 (pytest-django)
+      - 各モデルの CRUD テスト
+      - バリデーションロジックテスト
+      - 権限チェックテスト
+
+[ ] 4-1-2. APIテスト実装 (DRF APITestCase)
+      - 認証API テスト (ログイン成功/失敗, JWT発行, リフレッシュ)
+      - 記事CRUD APIテスト (権限別シナリオ)
+      - 承認ワークフローAPIテスト (申請→承認→公開フロー)
+      - メディアアップロードAPIテスト
+      - カテゴリー・タグCRUDテスト
+
+[ ] 4-1-3. バッチ処理テスト
+      - 予約公開バッチテスト
+      - 公開期限バッチテスト
+
+[ ] 4-1-4. セキュリティテスト
+      - レート制限テスト
+      - 権限バイパス試行テスト
+      - SQLインジェクション対策確認
+
+[ ] 4-1-5. カバレッジ確認 (行カバレッジ90%以上維持)
+
+--- 4-2. フロントエンドテスト ---
+
+[ ] 4-2-1. ユニットテスト (Jest + React Testing Library)
+      - 共通コンポーネントテスト
+      - APIクライアントテスト
+
+[ ] 4-2-2. E2Eテスト (Playwright または Cypress)
+      - ログイン → 記事作成 → 承認申請 → 承認 → 公開フロー
+      - 検索・フィルタリングフロー
+
+[ ] 4-2-3. 型チェック (tsc --noEmit)
+
+--- 4-3. 結合テスト ---
+
+[ ] 4-3-1. バックエンド / フロントエンド結合テスト
+      - 管理画面シナリオテスト
+      - 公開画面シナリオテスト
+
+[ ] 4-3-2. 性能テスト
+      - 負荷テスト (同時接続50ユーザー)
+      - APIレスポンスタイム測定 (目標: 平均500ms以内)
+      - 公開ページ表示速度確認 (目標: LCP 2秒以内)
+
+[ ] 4-3-3. セキュリティテスト
+      - 脆弱性診断 (OWASP Top 10 確認)
+      - ペネトレーションテスト
+
+================================================================================
+  Phase 5: リリース・運用
+================================================================================
+
+[ ] 5-1. 本番環境デプロイ
+      - EC2 に Docker Compose で Django + Nginx + Redis デプロイ
+      - RDS MySQL 接続確認
+      - S3 接続確認
+      - Vercel に Next.js デプロイ
+      - GitHub Actions パイプライン本番動作確認
+
+[ ] 5-2. DNS 切替・SSL確認
+      - Route 53 レコード設定
+      - ACM証明書 Nginx 適用確認
+      - HTTPS アクセス確認
+
+[ ] 5-3. 監視・アラート設定
+      - CloudWatch サーバー・アプリ死活監視 (NFR-022)
+      - CloudWatch アラーム → Slack/メール通知 (NFR-023)
+      - RDS 自動バックアップ確認 (NFR-020)
+
+[ ] 5-4. UAT (受入テスト)
+      - ユーザー受入テスト実施
+      - フィードバック対応
+
+[ ] 5-5. 運用マニュアル作成
+      - デプロイ手順書
+      - 障害対応手順書
+      - バックアップ・リストア手順書 (RTO: 4時間以内)
+
+================================================================================
+  進捗状況
+================================================================================
+
+Phase 1: 環境構築・プロジェクト基盤    [ ] 未着手
+Phase 2: バックエンド開発 (Django)     [ ] 未着手
+Phase 3: フロントエンド開発 (Next.js)  [ ] 未着手
+Phase 4: テスト                       [ ] 未着手
+Phase 5: リリース・運用                [ ] 未着手
+
+================================================================================
+  備考
+================================================================================
+
+- 優先度: 必須 > 高 > 中 の順で実装を進める
+- コメント機能 (FR-060〜062) はオプション機能のため最後に実装
+- 行カバレッジ 90% 以上を常に維持すること (CI で自動チェック)
+- 各コードには数行ごとに日本語コメントを付与すること
+- develop ブランチへのマージ時に自動テスト・デプロイを実行
+- 環境変数は .env ファイルで管理し .gitignore に追加すること
