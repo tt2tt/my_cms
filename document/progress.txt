@@ -18,7 +18,7 @@
       - Python / Node.js / Docker / OS / IDE の除外パターン追加
       - .env ファイルの除外設定
 
-[ ] 1-1-2. .env_example 作成
+[x] 1-1-2. .env_example 作成
       - 必要な環境変数の一覧を記載 (値はダミー)
       - Django設定: SECRET_KEY, DEBUG, ALLOWED_HOSTS, DB接続情報
       - Redis接続情報: REDIS_URL
